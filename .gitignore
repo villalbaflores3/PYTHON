@@ -1,0 +1,18 @@
+# Track only Python source files.
+*
+!*/
+!*.py
+!.gitignore
+
+# Keep generated and environment directories excluded.
+.venv/
+venv/
+**/__pycache__/
+build/
+dist/
+dist_exe/
+AGENTLABD/build/
+AGENTLABD/.venv*/
+AGENTLABD/dist/
+Automatizacion/build/
+Automatizacion/__build__/

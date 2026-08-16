@@ -1,0 +1,10 @@
+.env
+client_secret.json
+token.json
+data/
+build/
+dist/
+*.spec
+__pycache__/
+.pytest_cache/
+
