@@ -216,7 +216,14 @@ vendedores_fecha_nueva = [
 
 # Vendedor con fecha de corte 11 de agosto
 vendedor_11_agosto = [
-    "EVELYN ALONDRA ROJAS FOURNIER"
+    "EVELYN ALONDRA ROJAS FOURNIER",
+    "IXVA YAEL SANCHEZ CRISTOBAL"
+]
+
+tipos_activacion_11_agosto = [
+    "Portabilidad libre - Voz",
+    "Nuevo libre - Voz",
+    "Migración libre - Voz"
 ]
 
 # Condición
@@ -239,6 +246,7 @@ condicion = (
     (
         df_final["Nombre Vendedor"].isin(vendedor_11_agosto)
         & (df_final["Fecha"] >= pd.Timestamp("2026-08-11"))
+        & df_final["TipoActivacion"].isin(tipos_activacion_11_agosto)
     )
 )
 
