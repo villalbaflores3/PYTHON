@@ -13,14 +13,14 @@ LOCAL_CELEX = _UP / "CELULAR EXPRESS SA DE CV"
 
 ruta_base = str(LOCAL_CELEX / "HISTORICO - Documentos")
 
-archivo_celex = ruta_base + r"\BASES ORIGINALES\CELEX_CAMBIO_EQUIPO_PLAN_20260814 2Q AGO.xlsx"
+archivo_celex = ruta_base + r"\BASES ORIGINALES\CELEX_CAMBIO_EQUIPO_PLAN_202608031 1Q SEP.xlsx"
 hoja_celex = "Sheet1"
 archivo_catalogo = ruta_base + r"\CATALOGOS\CLASIFICACION DE TIPIFICACIONES.xlsx"
 archivo_historico = ruta_base + r"\HISTORICO\base de datos\historicoLlamadas.csv"
    
 archivo_activaciones = str(ONEDRIVE / "REPORTE" / "DRIVE" / "ACTIVACIONES.XLSX")
 hoja_activaciones = "WISH"
-archivo_listas_negras = str(ONEDRIVE / "historicoLlamadas" / "Escritorio" / "listas negras.csv")
+archivo_listas_negras = r"C:\Users\ANALISTA_CC\CELULAR EXPRESS SA DE CV\HISTORICO - Documentos\CC2\listas negras.csv"
 
 
 # ===============================

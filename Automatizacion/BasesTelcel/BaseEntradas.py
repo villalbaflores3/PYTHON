@@ -1,6 +1,7 @@
 import pandas as pd
 import re
 import os
+import unicodedata
 import tkinter as tk
 from tkinter import filedialog
 from datetime import datetime
@@ -144,9 +145,27 @@ CARPETA_SALIDA = (
 os.makedirs(CARPETA_SALIDA, exist_ok=True)
 out_path = os.path.join(CARPETA_SALIDA, nombre_archivo + ".csv")
 
-with open(out_path, "w", encoding="latin1", newline="") as f:
-    f.write("sep=;\n")
-    resultado.to_csv(f, index=False, sep=";", lineterminator="\n")
+# Normalizar los textos antes de exportar.
+# Ejemplos: "José Muñoz" -> "Jose Munoz", "Müller®" -> "Muller".
+def limpiar_texto(valor):
+    if not isinstance(valor, str):
+        return valor
+
+    texto_normalizado = unicodedata.normalize("NFKD", valor)
+    return texto_normalizado.encode("ascii", "ignore").decode("ascii")
+
+
+resultado = resultado.map(limpiar_texto)
+
+# UTF-8 con BOM permite que Excel reconozca correctamente acentos y caracteres
+# especiales. Se usa coma para mantener compatibilidad con ConcentrarEntradas.py.
+resultado.to_csv(
+    out_path,
+    index=False,
+    sep=",",
+    encoding="utf-8-sig",
+    lineterminator="\n",
+)
 
 print(f"CSV generado : {out_path}")
 print(f"Filas        : {N}")

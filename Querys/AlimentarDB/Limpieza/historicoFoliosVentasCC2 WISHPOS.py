@@ -86,8 +86,6 @@ df_vendedores = pd.read_excel(
 df_vendedores = df_vendedores[["Area","Login","Nomina","WISH","UBICADO"]]
 
 
-
-
    
 vendedores_Migracion = (
     df_vendedores[df_vendedores["UBICADO"].astype(str).str.upper().str.strip() == "TECO"]["WISH"]
@@ -214,8 +212,15 @@ vendedores_fecha_nueva = [
 ]
 
 
+
 # Vendedor con fecha de corte 11 de agosto
 vendedor_11_agosto = [
+    "EVELYN ALONDRA ROJAS FOURNIER",
+    "IXVA YAEL SANCHEZ CRISTOBAL",
+    "NAYELI GARCIA ZEPEDA"
+]
+
+vendedores_rango_11_27_agosto = [
     "EVELYN ALONDRA ROJAS FOURNIER",
     "IXVA YAEL SANCHEZ CRISTOBAL"
 ]
@@ -242,9 +247,19 @@ condicion = (
         & (df_final["Fecha"] >= pd.Timestamp("2026-07-08"))
     )
     |
-    # Vendedor 11 de agosto → desde 2026-08-11
+    # Evelyn e Ixva: solamente del 11 al 27 de agosto de 2026
     (
-        df_final["Nombre Vendedor"].isin(vendedor_11_agosto)
+        df_final["Nombre Vendedor"].isin(vendedores_rango_11_27_agosto)
+        & (df_final["Fecha"] >= pd.Timestamp("2026-08-11"))
+        & (df_final["Fecha"] <= pd.Timestamp("2026-08-26"))
+        & df_final["TipoActivacion"].isin(tipos_activacion_11_agosto)
+    )
+    |
+    # Otros vendedores de la lista conservan la regla anterior
+    (
+        df_final["Nombre Vendedor"].isin(
+            set(vendedor_11_agosto) - set(vendedores_rango_11_27_agosto)
+        )
         & (df_final["Fecha"] >= pd.Timestamp("2026-08-11"))
         & df_final["TipoActivacion"].isin(tipos_activacion_11_agosto)
     )
@@ -551,7 +566,7 @@ else:
 
 
 dfPortabilidad["Fecha"] = pd.to_datetime(dfPortabilidad["Fecha"], errors="coerce")
-
+   
 columnas_finales = [
 "ID","FolioWish","EstatusWish","DivisionWish","SucursalWish","Fecha","Mes",
 "Articulo","categoria","Estatus_Activacion","TipoActivacion","Nombre_Vendedor",
@@ -720,6 +735,7 @@ if lista_df_cruce:
     df_ventas_tienda["FechaQuincena"] = pd.to_datetime(df_ventas_tienda["FechaQuincena"], errors="coerce")
     df_ventas_tienda = df_ventas_tienda.sort_values("FechaQuincena", ascending=False)
     df_ventas_tienda = df_ventas_tienda.drop_duplicates(subset=["NumeroCelular"], keep="first")
+    
     
     # Guardar resultado
     ruta_salida_ventas_tienda = os.path.join(

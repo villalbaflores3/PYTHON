@@ -45,8 +45,17 @@ archivos_csv = glob.glob(os.path.join(carpeta, "*.csv"))
 df_lista = []
 for archivo in archivos_csv:
     try:
-        df = pd.read_csv(archivo, encoding='utf-8', low_memory=False)
+        try:
+            # Archivos nuevos generados en UTF-8 (incluido UTF-8 con BOM).
+            df = pd.read_csv(archivo, encoding="utf-8-sig", low_memory=False)
+            codificacion = "utf-8"
+        except UnicodeDecodeError:
+            # Compatibilidad con archivos históricos generados en Windows.
+            df = pd.read_csv(archivo, encoding="cp1252", low_memory=False)
+            codificacion = "Windows-1252"
+
         df_lista.append(df)
+        print(f"Archivo leído ({codificacion}): {archivo}")
     except Exception as e:
         print(f"Error al leer {archivo}: {e}")
 

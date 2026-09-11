@@ -1,0 +1,254 @@
+{
+  "name": "GHL - Owner a Stage - 2 Locations",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ghl-owner-stage",
+        "authentication": "basicAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [-800, 300],
+      "id": "8fc757eb-6b84-4945-8496-7a7e00172e42",
+      "name": "Webhook",
+      "webhookId": "4937b990-fa36-46bc-a530-841c5991303d",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "Du0qPiQJDp15WO39",
+          "name": "basic-hex"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {"caseSensitive": true, "typeValidation": "strict", "version": 3},
+                "conditions": [
+                  {
+                    "leftValue": "={{ String($json.body.locationId || '').trim() }}",
+                    "rightValue": "rv3G4e27lyqoptqQIXZr",
+                    "operator": {"type": "string", "operation": "equals"}
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {"caseSensitive": true, "typeValidation": "strict", "version": 3},
+                "conditions": [
+                  {
+                    "leftValue": "={{ String($json.body.locationId || '').trim() }}",
+                    "rightValue": "rOffiuhlTR58AGMnG1BF",
+                    "operator": {"type": "string", "operation": "equals"}
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [-580, 300],
+      "id": "355bcc51-a4e1-4eb0-a6a8-a72bcf630238",
+      "name": "Seleccionar Location"
+    },
+    {
+      "parameters": {
+        "url": "=https://services.leadconnectorhq.com/contacts/{{$node[\"Webhook\"].json.body.contactId}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {"parameters": [{"name": "Version", "value": "v3"}, {"name": "Accept", "value": "application/json"}]},
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [-350, 100],
+      "id": "81c2d8bf-ed32-4cd5-9816-c4d070d6f0ac",
+      "name": "ULTRA - Obtener contacto",
+      "credentials": {"httpHeaderAuth": {"id": "3z0sWg0zXGxZ67R9", "name": "GHL notificador ULTRA"}}
+    },
+    {
+      "parameters": {
+        "documentId": {"__rl": true, "value": "1lfPrW5uUqEl2KYsgk4UAZqO12kLZyUvFqdWjy0GqHII", "mode": "list", "cachedResultName": "USUARIOS"},
+        "sheetName": {"__rl": true, "value": 592200366, "mode": "list", "cachedResultName": "Registros ULTRAS"},
+        "filtersUI": {"values": [{"lookupColumn": "ghl_user_id", "lookupValue": "={{$node[\"ULTRA - Obtener contacto\"].json.contact.assignedTo}}"}]},
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [-120, 100],
+      "id": "03c9bc7c-34d4-4d84-a9f0-0de83b969d8d",
+      "name": "ULTRA - Buscar Owner en Sheets",
+      "credentials": {"googleSheetsOAuth2Api": {"id": "frP8awUUuEnoLq9D", "name": "Google Sheets account"}}
+    },
+    {
+      "parameters": {
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {"parameters": [
+          {"name": "locationId", "value": "={{$node[\"Webhook\"].json.body.locationId}}"},
+          {"name": "contactId", "value": "={{$node[\"Webhook\"].json.body.contactId}}"},
+          {"name": "pipelineId", "value": "={{String($node[\"ULTRA - Buscar Owner en Sheets\"].json.pipeline_id || '').trim()}}"},
+          {"name": "status", "value": "open"},
+          {"name": "order", "value": "added_desc"},
+          {"name": "limit", "value": "100"}
+        ]},
+        "sendHeaders": true,
+        "headerParameters": {"parameters": [{"name": "Version", "value": "v3"}, {"name": "Accept", "value": "application/json"}]},
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [120, 100],
+      "id": "17066902-3316-4085-ba1f-044fe75879e2",
+      "name": "ULTRA - Buscar oportunidad",
+      "credentials": {"httpHeaderAuth": {"id": "3z0sWg0zXGxZ67R9", "name": "GHL notificador ULTRA"}}
+    },
+    {
+      "parameters": {
+        "jsCode": "const row = $('ULTRA - Buscar Owner en Sheets').first().json;\nconst contact = $('ULTRA - Obtener contacto').first().json.contact || {};\nconst opps = $json.opportunities || [];\nif (String(row.elegible || '').trim().toUpperCase() !== 'SI') return [];\nif (!row.pipeline_id || !row.pipeline_stage_id || !contact.assignedTo || !opps.length) return [];\nconst opp = [...opps].sort((a,b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))[0];\nif (String(opp.pipelineId) !== String(row.pipeline_id).trim()) throw new Error('Pipeline de oportunidad y Sheets no coinciden');\nif (String(opp.pipelineStageId) === String(row.pipeline_stage_id).trim() && String(opp.assignedTo) === String(contact.assignedTo)) return [];\nreturn [{json:{opportunityId:opp.id,body:{pipelineId:String(row.pipeline_id).trim(),pipelineStageId:String(row.pipeline_stage_id).trim(),name:opp.name,status:opp.status || 'open',monetaryValue:Number(opp.monetaryValue || 0),assignedTo:String(contact.assignedTo).trim()}}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [360, 100],
+      "id": "251104e9-cc99-4ee0-bad5-3f720ae6fa38",
+      "name": "ULTRA - Preparar actualización"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/opportunities/{{$json.opportunityId}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {"parameters": [{"name": "Version", "value": "v3"}, {"name": "Accept", "value": "application/json"}, {"name": "Content-Type", "value": "application/json"}]},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{$json.body}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [610, 100],
+      "id": "8d45b08f-317c-4996-b181-5a989b8275ac",
+      "name": "ULTRA - Actualizar Owner y Stage",
+      "credentials": {"httpHeaderAuth": {"id": "3z0sWg0zXGxZ67R9", "name": "GHL notificador ULTRA"}}
+    },
+    {
+      "parameters": {
+        "url": "=https://services.leadconnectorhq.com/contacts/{{$node[\"Webhook\"].json.body.contactId}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {"parameters": [{"name": "Version", "value": "v3"}, {"name": "Accept", "value": "application/json"}]},
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [-350, 500],
+      "id": "9959455e-a730-4306-98c0-9a1f00db4136",
+      "name": "CELEX - Obtener contacto",
+      "credentials": {"httpHeaderAuth": {"id": "NRNKh9fE6dSik4zO", "name": "GHL Private Token - HTTP"}}
+    },
+    {
+      "parameters": {
+        "documentId": {"__rl": true, "value": "1lfPrW5uUqEl2KYsgk4UAZqO12kLZyUvFqdWjy0GqHII", "mode": "list", "cachedResultName": "USUARIOS"},
+        "sheetName": {"__rl": true, "value": "gid=0", "mode": "list", "cachedResultName": "Registros"},
+        "filtersUI": {"values": [{"lookupColumn": "ghl_user_id", "lookupValue": "={{$node[\"CELEX - Obtener contacto\"].json.contact.assignedTo}}"}]},
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [-120, 500],
+      "id": "956a7c0a-2b41-4610-b1ac-0487e5bfe659",
+      "name": "CELEX - Buscar Owner en Sheets",
+      "credentials": {"googleSheetsOAuth2Api": {"id": "frP8awUUuEnoLq9D", "name": "Google Sheets account"}}
+    },
+    {
+      "parameters": {
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {"parameters": [
+          {"name": "locationId", "value": "={{$node[\"Webhook\"].json.body.locationId}}"},
+          {"name": "contactId", "value": "={{$node[\"Webhook\"].json.body.contactId}}"},
+          {"name": "pipelineId", "value": "={{String($node[\"CELEX - Buscar Owner en Sheets\"].json.pipeline_id || '').trim()}}"},
+          {"name": "status", "value": "open"},
+          {"name": "order", "value": "added_desc"},
+          {"name": "limit", "value": "100"}
+        ]},
+        "sendHeaders": true,
+        "headerParameters": {"parameters": [{"name": "Version", "value": "v3"}, {"name": "Accept", "value": "application/json"}]},
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [120, 500],
+      "id": "91b1938c-9b8a-4fb7-8455-4e0332ab9334",
+      "name": "CELEX - Buscar oportunidad",
+      "credentials": {"httpHeaderAuth": {"id": "NRNKh9fE6dSik4zO", "name": "GHL Private Token - HTTP"}}
+    },
+    {
+      "parameters": {
+        "jsCode": "const row = $('CELEX - Buscar Owner en Sheets').first().json;\nconst contact = $('CELEX - Obtener contacto').first().json.contact || {};\nconst opps = $json.opportunities || [];\nif (String(row.elegible || '').trim().toUpperCase() !== 'SI') return [];\nif (!row.pipeline_id || !row.pipeline_stage_id || !contact.assignedTo || !opps.length) return [];\nconst opp = [...opps].sort((a,b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))[0];\nif (String(opp.pipelineId) !== String(row.pipeline_id).trim()) throw new Error('Pipeline de oportunidad y Sheets no coinciden');\nif (String(opp.pipelineStageId) === String(row.pipeline_stage_id).trim() && String(opp.assignedTo) === String(contact.assignedTo)) return [];\nreturn [{json:{opportunityId:opp.id,body:{pipelineId:String(row.pipeline_id).trim(),pipelineStageId:String(row.pipeline_stage_id).trim(),name:opp.name,status:opp.status || 'open',monetaryValue:Number(opp.monetaryValue || 0),assignedTo:String(contact.assignedTo).trim()}}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [360, 500],
+      "id": "50a649d4-6b53-4614-b4cc-141dbf00b432",
+      "name": "CELEX - Preparar actualización"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/opportunities/{{$json.opportunityId}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {"parameters": [{"name": "Version", "value": "v3"}, {"name": "Accept", "value": "application/json"}, {"name": "Content-Type", "value": "application/json"}]},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{$json.body}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [610, 500],
+      "id": "00d9e469-62c8-4be3-af43-d6b189d5e8cf",
+      "name": "CELEX - Actualizar Owner y Stage",
+      "credentials": {"httpHeaderAuth": {"id": "NRNKh9fE6dSik4zO", "name": "GHL Private Token - HTTP"}}
+    }
+  ],
+  "connections": {
+    "Webhook": {"main": [[{"node": "Seleccionar Location", "type": "main", "index": 0}]]},
+    "Seleccionar Location": {"main": [
+      [{"node": "ULTRA - Obtener contacto", "type": "main", "index": 0}],
+      [{"node": "CELEX - Obtener contacto", "type": "main", "index": 0}]
+    ]},
+    "ULTRA - Obtener contacto": {"main": [[{"node": "ULTRA - Buscar Owner en Sheets", "type": "main", "index": 0}]]},
+    "ULTRA - Buscar Owner en Sheets": {"main": [[{"node": "ULTRA - Buscar oportunidad", "type": "main", "index": 0}]]},
+    "ULTRA - Buscar oportunidad": {"main": [[{"node": "ULTRA - Preparar actualización", "type": "main", "index": 0}]]},
+    "ULTRA - Preparar actualización": {"main": [[{"node": "ULTRA - Actualizar Owner y Stage", "type": "main", "index": 0}]]},
+    "CELEX - Obtener contacto": {"main": [[{"node": "CELEX - Buscar Owner en Sheets", "type": "main", "index": 0}]]},
+    "CELEX - Buscar Owner en Sheets": {"main": [[{"node": "CELEX - Buscar oportunidad", "type": "main", "index": 0}]]},
+    "CELEX - Buscar oportunidad": {"main": [[{"node": "CELEX - Preparar actualización", "type": "main", "index": 0}]]},
+    "CELEX - Preparar actualización": {"main": [[{"node": "CELEX - Actualizar Owner y Stage", "type": "main", "index": 0}]]}
+  },
+  "pinData": {},
+  "settings": {"executionOrder": "v1"},
+  "active": false,
+  "meta": {"templateCredsSetupCompleted": true}
+}

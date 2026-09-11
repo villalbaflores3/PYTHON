@@ -3,6 +3,9 @@
 !*/
 !*.py
 !.gitignore
+!GHL_owner_stage/Code.gs
+!GHL_owner_stage/README.md
+!GHL_owner_stage/n8n_ghl_owner_stage_2_locations.json
 
 # Keep generated and environment directories excluded.
 .venv/

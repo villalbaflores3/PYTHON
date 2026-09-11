@@ -3,10 +3,10 @@ import pymysql
 
 
 
-
+  
 # Configura los nombres de archivo
 sql_file = 'INSERT.sql'  # Nombre del archivo de salida
-csv_file = 'C:\\Users\\ANALISTA_CC\\OneDrive - CELULAR EXPRESS SA DE CV\\historicoLlamadas\\entradas\\CELEX_CAMBIO_EQUIPO_PLAN_20260731.csv'  # Nombre del archivo CSV
+csv_file = 'C:\\Users\\ANALISTA_CC\\OneDrive - CELULAR EXPRESS SA DE CV\\historicoLlamadas\\entradas\\CELEX_CAMBIO_EQUIPO_PLAN_20260901.csv'  # Nombre del archivo CSV
 
 
 

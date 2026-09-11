@@ -5,10 +5,24 @@ Ejecuta datavoice.py y wishpos_global_division_v2.py con controles de parametros
 programacion de hora de arranque e intervalo de repeticion.
 """
 import sys
+import os
 import subprocess
 import threading
 from datetime import datetime, timedelta, date
 from pathlib import Path
+
+# En la distribucion PyInstaller, Tcl/Tk vive dentro de _internal. Definir
+# estas rutas antes de importar tkinter evita que Tcl busque init.tcl junto
+# al ejecutable o en instalaciones incompletas de Python.
+if hasattr(sys, "_MEIPASS"):
+    _bundle_dir = Path(sys._MEIPASS)
+    _tcl_dir = _bundle_dir / "_tcl_data"
+    _tk_dir = _bundle_dir / "_tk_data"
+    if (_tcl_dir / "init.tcl").exists():
+        os.environ["TCL_LIBRARY"] = str(_tcl_dir)
+    if (_tk_dir / "tk.tcl").exists():
+        os.environ["TK_LIBRARY"] = str(_tk_dir)
+
 import tkinter as tk
 from tkinter import ttk, scrolledtext, messagebox
 
@@ -56,7 +70,8 @@ def _detectar_python() -> Path:
         if not p.exists():
             continue
         try:
-            r = subprocess.run([str(p), "-c", "import playwright"],
+            r = subprocess.run(
+                [str(p), "-c", "import playwright, pandas, numpy, openpyxl, win32com.client, mysql.connector"],
                                 capture_output=True, timeout=10)
             if r.returncode == 0:
                 return p
@@ -71,7 +86,9 @@ _ONEDRIVE = _detectar_onedrive_python()
 if hasattr(sys, "_MEIPASS"):
     PYTHON    = _detectar_python()
     BASE_DIR  = _ONEDRIVE / "Automatizacion"
-    _DIST_EXE = Path(sys.executable).parent
+    # Los ejecutables auxiliares (CC2, Actualizar, etc.) se publican en
+    # PYTHON\dist_exe, no junto al ejecutable de este lanzador.
+    _DIST_EXE = _ONEDRIVE / "dist_exe"
 else:
     PYTHON    = Path(sys.executable)
     BASE_DIR  = Path(__file__).parent
@@ -85,10 +102,13 @@ SCRIPT_SEGUIMIENTO = _ONEDRIVE / "Automatizacion" / "SeguimientoFolios.py"
 SCRIPT_ACTUALIZAR  = _ONEDRIVE / "Querys" / "CONSULTAS" / "Actualizar.py"
 
 
-def _cmd_script(script_py: Path, exe_name: str, extra_args: list = None) -> list:
-    """Retorna [exe] si existe en dist_exe, si no [python, script_py]."""
+def _cmd_script(script_py: Path, exe_name: str, extra_args: list = None,
+                preferir_py: bool = False) -> list:
+    """Crea el comando, permitiendo ejecutar el codigo .py directamente."""
     exe = _DIST_EXE / exe_name
-    if exe.exists():
+    if preferir_py and script_py.exists():
+        cmd = [str(PYTHON), str(script_py)]
+    elif exe.exists():
         cmd = [str(exe)]
     elif script_py.exists():
         cmd = [str(PYTHON), str(script_py)]
@@ -311,6 +331,15 @@ class App(tk.Tk):
         self.log.see("end")
         self.log.configure(state="disabled")
 
+    def _log_detalle(self, titulo, contenido):
+        """Muestra una salida multilínea completa y legible en el panel de actividad."""
+        if not contenido or not contenido.strip():
+            return
+        self._log(f"--- {titulo} ---")
+        for linea in contenido.rstrip().splitlines():
+            self._log(f"  {linea}")
+        self._log(f"--- FIN {titulo} ---")
+
     def _val_hora(self, v):
         if len(v) > 5: return False
         for i, c in enumerate(v):
@@ -492,7 +521,11 @@ class App(tk.Tk):
             if self.var_dv_agentes.get():    extra_dv.append("--agentes")
             if self.var_dv_wa.get():         extra_dv.append("--wa")
             if self.var_dv_rep.get():        extra_dv.append("--reporte")
-            cmd_dv = _cmd_script(SCRIPT_DATAVOICE, "datavoice.exe", extra_dv)
+            # Ejecutar siempre el codigo fuente actual de Datavoice.
+            cmd_dv = _cmd_script(
+                SCRIPT_DATAVOICE, "datavoice.exe", extra_dv,
+                preferir_py=True,
+            )
             sub = ", ".join(
                 n for v, n in [
                     (self.var_dv_asistencia.get(), "Asistencia"),
@@ -504,9 +537,6 @@ class App(tk.Tk):
                 self.after(0, self._log, f"Iniciando Datavoice  ({dias} dias habiles) [{sub}]...")
                 p = subprocess.Popen(
                     cmd_dv,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    universal_newlines=True,
                     creationflags=subprocess.CREATE_NEW_CONSOLE,
                 )
                 procs.append(("Datavoice", p))
@@ -519,9 +549,6 @@ class App(tk.Tk):
                 self.after(0, self._log, "Iniciando WishPos...")
                 p = subprocess.Popen(
                     cmd_wp,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    universal_newlines=True,
                     creationflags=subprocess.CREATE_NEW_CONSOLE,
                 )
                 procs.append(("WishPos", p))
@@ -534,30 +561,25 @@ class App(tk.Tk):
 
         self._procesos = [p for _, p in procs]
         for nombre, p in procs:
+            # La tarea tiene su propia consola. No redirigir stdout/stderr:
+            # hacerlo deja esa ventana vacia y puede bloquear programas que
+            # requieren mostrar informacion o pedir una entrada al usuario.
             p.wait()
-            stdout_str = p.stdout.read().strip() if p.stdout else ""
-            stderr_str = p.stderr.read().strip() if p.stderr else ""
             ok = p.returncode == 0
 
             if ok:
                 msg = f"{nombre}: OK"
-                if stdout_str:
-                    self.after(0, self._log, f"  [OUT] {stdout_str[:400]}")
             else:
                 msg = f"{nombre}: ERROR ({p.returncode})"
-                if stderr_str:
-                    self.after(0, self._log, f"  [ERR] {stderr_str[:500]}")
-                elif stdout_str:
-                    self.after(0, self._log, f"  [OUT] {stdout_str[:400]}")
-                elif nombre == "WishPos":
+                if nombre == "WishPos":
                     log_path = _ONEDRIVE / "REPORTE" / "WISH" / "wishpos_ultimo_error.log"
                     if log_path.exists():
                         try:
                             detalle = log_path.read_text(encoding="utf-8", errors="replace").strip()
                             if detalle:
-                                self.after(0, self._log, f"  [ERR] {detalle[:500]}")
-                        except Exception:
-                            pass
+                                self.after(0, self._log_detalle, "DIAGNOSTICO WISHPOS", detalle)
+                        except Exception as e:
+                            self.after(0, self._log, f"No se pudo leer el diagnostico WishPos: {e}")
 
             self.after(0, self._log, msg)
             self.after(0, self._prog_avanzar, nombre, ok)
@@ -570,34 +592,26 @@ class App(tk.Tk):
         if self.var_cc1.get(): post.append(("CC1.py",               SCRIPT_CC1,         "CC1.exe"))
         for nombre_pp, script_pp, exe_name in post:
             self.after(0, self._prog_inicio, nombre_pp)
-            cmd_pp = _cmd_script(script_pp, exe_name)
+            # CC2 y Actualizar cambian con frecuencia: ejecutar siempre su
+            # codigo fuente actual, no los .exe antiguos de dist_exe.
+            ejecutar_py = nombre_pp in ("CC2.py", "Actualizar.py")
+            cmd_pp = _cmd_script(script_pp, exe_name, preferir_py=ejecutar_py)
             if cmd_pp:
                 self.after(0, self._log, f"Iniciando {nombre_pp}...")
-                cwd_pp = str((_DIST_EXE if (_DIST_EXE / exe_name).exists() else script_pp.parent))
+                cwd_pp = str(script_pp.parent if ejecutar_py else
+                             (_DIST_EXE if (_DIST_EXE / exe_name).exists() else script_pp.parent))
                 try:
                     p_pp = subprocess.Popen(
                         cmd_pp, cwd=cwd_pp,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        universal_newlines=True,
                         creationflags=subprocess.CREATE_NEW_CONSOLE)
+                    self._procesos.append(p_pp)
                     p_pp.wait()
                     ok_pp = p_pp.returncode == 0
                     
-                    # Capturar salida (si la hay)
-                    stdout_str = p_pp.stdout.read().strip() if p_pp.stdout else ""
-                    stderr_str = p_pp.stderr.read().strip() if p_pp.stderr else ""
-                    
                     if ok_pp:
                         msg_pp = f"{nombre_pp}: OK"
-                        if stdout_str:
-                            self.after(0, self._log, f"  [OUT] {stdout_str[:100]}")
                     else:
                         msg_pp = f"{nombre_pp}: ERROR ({p_pp.returncode})"
-                        if stderr_str:
-                            self.after(0, self._log, f"  [ERR] {stderr_str[:200]}")
-                        elif stdout_str:
-                            self.after(0, self._log, f"  [OUT] {stdout_str[:100]}")
                     
                     self.after(0, self._log, msg_pp)
                     self.after(0, self._prog_avanzar, nombre_pp, ok_pp)

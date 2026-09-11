@@ -14,6 +14,14 @@ import traceback
 from datetime import date, datetime
 from pathlib import Path
 
+# El lanzador captura stdout/stderr como UTF-8. En Windows, cuando este script
+# se ejecuta sin una terminal UTF-8, Python puede elegir cp1252 y fallar al
+# imprimir simbolos como la flecha usada en los mensajes de progreso.
+os.environ["PYTHONIOENCODING"] = "utf-8"
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 # Detectar OneDrive dinámicamente
 _UP = Path(os.environ.get("USERPROFILE") or os.path.expanduser("~"))
 _ONEDRIVE = Path(
@@ -69,6 +77,19 @@ def guardar_error_log(label="WishPos"):
         with open(ERROR_LOG, "w", encoding="utf-8") as fh:
             fh.write(f"[{label}] Error capturado\n")
             traceback.print_exc(file=fh)
+    except Exception:
+        pass
+
+
+def mostrar_error_detallado(detalle):
+    """Muestra el traceback aunque WishPos se ejecute desde el lanzador gráfico."""
+    try:
+        import ctypes
+        mensaje = (
+            f"WishPos terminó con un error:\n\n{detalle}\n\n"
+            f"El diagnóstico también se guardó en:\n{ERROR_LOG}"
+        )
+        ctypes.windll.user32.MessageBoxW(0, mensaje, "Error detallado de WishPos", 0x10)
     except Exception:
         pass
 
@@ -233,7 +254,7 @@ def actualizar_tablas_dinamicas(ruta_excel, hoja="TABLASWISH"):
         excel.Quit()
 
 
-def actualizar_migraciones(ruta_excel):
+def actualizar_migraciones(ruta_excel, tabla_objetivo):
     import win32com.client
     ruta_abs = str(Path(ruta_excel).resolve())
     print(f"\n[MIG] Abriendo {ruta_abs} ...")
@@ -248,6 +269,26 @@ def actualizar_migraciones(ruta_excel):
         wb.RefreshAll()
         print("[MIG] Refresh All lanzado, esperando...")
         excel.CalculateUntilAsyncQueriesDone()
+        print(f"[MIG] Consultas actualizadas; refrescando {tabla_objetivo}...")
+
+        # RefreshAll puede intentar actualizar esta tabla antes de que Power
+        # Query termine. Solo se repite la tabla afectada para evitar refrescar
+        # nuevamente todas las tablas dinamicas del libro.
+        tabla_encontrada = False
+        objetivo_normalizado = str(tabla_objetivo).lower().replace("á", "a")
+        for hoja_num in range(1, wb.Worksheets.Count + 1):
+            hoja = wb.Worksheets.Item(hoja_num)
+            for tabla_num in range(1, hoja.PivotTables().Count + 1):
+                tabla = hoja.PivotTables().Item(tabla_num)
+                nombre_normalizado = str(tabla.Name).lower().replace("á", "a")
+                if nombre_normalizado == objetivo_normalizado:
+                    tabla.RefreshTable()
+                    tabla_encontrada = True
+                    print(f"[MIG] Tabla dinamica actualizada: {hoja.Name} / {tabla.Name}")
+
+        excel.CalculateFull()
+        if not tabla_encontrada:
+            print(f"[MIG][AVISO] No se encontro {tabla_objetivo} en el libro")
         print("[MIG] Refresh completado")
 
         # Hoja DASHBOARD → fecha y hora en AH5 (rango AH5:AK6)
@@ -285,6 +326,7 @@ if __name__ == "__main__":
                 print("[OK] Procesamiento completado.")
             except Exception as _e:
                 print(f"[ERROR] El script de procesamiento fallo: {_e}")
+                raise
         else:
             print(f"[AVISO] Script no encontrado: {SCRIPT_PROCESAR}")
 
@@ -292,17 +334,13 @@ if __name__ == "__main__":
         actualizar_tablas_dinamicas(ACTIVACIONES_XLSX)
 
         print("\n===== ACTUALIZANDO MIGRACIONES =====")
-        actualizar_migraciones(MIGRACIONES_XLSX)
+        actualizar_migraciones(MIGRACIONES_XLSX, "TablaDinámica4")
 
         print("\n===== ACTUALIZANDO MIGRACIONES DEL MES =====")
-        actualizar_migraciones(MIGRACIONES_MES_XLSX)
+        actualizar_migraciones(MIGRACIONES_MES_XLSX, "PivotTable4")
     except Exception:
-        import traceback
-        traceback.print_exc()
+        detalle_error = traceback.format_exc()
+        print(detalle_error, file=sys.stderr)
         guardar_error_log("WishPos")
+        mostrar_error_detallado(detalle_error)
         raise
-
-
-
-
-

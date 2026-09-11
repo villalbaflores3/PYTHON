@@ -86,10 +86,11 @@ ruta_baseSQL = str(Path(__file__).parent.parent)
 
 
 
+
 # Lista de archivos en el orden que quieres ejecutar   
 archivos = ['asistencia.py', 'historicoAgentes.py', 
             'historicoLlamadas.py',listasNegras,'limpiezaBase.py' ,foliosCC2,
-            'consolidar.py','did_marcaciones.py','ActualizarArchivos.py']
+            'consolidar.py','did_marcaciones.py']
 
 
 

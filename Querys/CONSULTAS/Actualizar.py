@@ -1,5 +1,6 @@
 import subprocess
 import os
+import sys
 from pathlib import Path
 
 ruta_base    = str(Path(__file__).parent)
@@ -12,9 +13,8 @@ foliosCC1 = str(Path(__file__).parent / "historicoFoliosVentasCC1.py")
 
      
      
-archivos = ['ConcentrarEntradas.py', 'CruzarVentasBase.py', 'ConcentrarTickets v2.py', 
+archivos = ['ConcentrarEntradas.py', 'CruzarVentasBase.py', 
             'historicoAgentesGrupo.py', 'historicoContactoVenta.py', 'ConcentarBaseTelcel.py']
-
 
 
  
@@ -23,7 +23,7 @@ for archivo in archivos:
     ruta_completa = os.path.join(ruta_base, archivo)
     if os.path.exists(ruta_completa):   
         print(f"Ejecutando: {archivo}")
-        subprocess.run(['python', ruta_completa], check=True)
+        subprocess.run([sys.executable, ruta_completa], check=True)
     else:    
         print(f"❌ No se encontró el archivo: {ruta_completa}")
 
