@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import tkinter as tk
 import unicodedata
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -17,6 +18,51 @@ from tkinter import filedialog, messagebox, ttk
 # Windows-1252/Latin-1 (por ejemplo: "HÃ‰CTOR" en vez de "HÉCTOR").
 INDICIOS_MOJIBAKE = ("Ã", "Â", "â", "ð", "�", "", "")
 SIMBOLOS_A_ELIMINAR = {"´", "`"}
+PATRON_NOTACION_CIENTIFICA = re.compile(
+    r"^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)[eE][+-]?\d+$"
+)
+
+
+def esta_en_notacion_cientifica(texto: str) -> bool:
+    """Detecta valores como 5.21553E+12, que pueden haber perdido dígitos."""
+    return bool(PATRON_NOTACION_CIENTIFICA.fullmatch(texto.strip()))
+
+
+def limpiar_telefono(texto: str) -> str:
+    """Convierte un teléfono a sus 10 dígitos nacionales de la derecha."""
+    valor = texto.strip()
+    if not valor:
+        return ""
+
+    if esta_en_notacion_cientifica(valor):
+        try:
+            numero = Decimal(valor.replace(",", "."))
+            if numero == numero.to_integral_value():
+                valor = format(numero, "f").split(".", 1)[0]
+        except InvalidOperation:
+            pass
+
+    digitos = "".join(
+        caracter
+        for caracter in valor
+        if caracter.isascii() and caracter.isdigit()
+    )
+    return digitos[-10:]
+
+
+def es_encabezado_telefono(texto: str) -> bool:
+    """Reconoce nombres habituales para una columna de teléfono."""
+    nombre = limpiar_campo(texto).casefold().replace(" ", "")
+    return nombre in {
+        "phone",
+        "telefono",
+        "telephone",
+        "tel",
+        "celular",
+        "mobile",
+        "phonenumber",
+        "numerotelefonico",
+    }
 
 
 def puntuacion_mojibake(texto: str) -> int:
@@ -127,6 +173,11 @@ def limpiar_csv(
     """Limpia el CSV, descarta filas vacías y elimina columnas seleccionadas."""
     encabezados, _, codificacion, dialecto = leer_vista_previa(origen)
     total_columnas = len(encabezados)
+    columnas_telefono = {
+        indice
+        for indice, encabezado in enumerate(encabezados)
+        if es_encabezado_telefono(encabezado)
+    }
 
     filas = 0
     filas_eliminadas = 0
@@ -164,8 +215,11 @@ def limpiar_csv(
                 fila.extend([""] * (total_columnas - len(fila)))
 
             fila_limpia_completa = []
-            for campo in fila[:total_columnas]:
-                limpio = limpiar_campo(campo)
+            for indice, campo in enumerate(fila[:total_columnas]):
+                if indice in columnas_telefono:
+                    limpio = limpiar_telefono(campo)
+                else:
+                    limpio = limpiar_campo(campo)
                 campos_corregidos += limpio != campo
                 fila_limpia_completa.append(limpio)
 
@@ -353,7 +407,12 @@ def seleccionar_y_limpiar() -> None:
                 "Salida: UTF-8 con BOM (compatible con Excel)",
                 parent=raiz,
             )
-        except (OSError, csv.Error, UnicodeError, IndexError) as error:
+        except (
+            OSError,
+            csv.Error,
+            UnicodeError,
+            IndexError,
+        ) as error:
             estado.set("No se pudo completar el proceso.")
             messagebox.showerror("Error", str(error), parent=raiz)
         finally:

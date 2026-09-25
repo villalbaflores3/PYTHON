@@ -231,6 +231,8 @@ tipos_activacion_11_agosto = [
     "Migración libre - Voz"
 ]
 
+vendedor_ventas_externas_por_tipo = "FRANCISCO GALVAN REYES"
+
 # Condición
 condicion = (
     # TECO generales → desde 2025-12-05
@@ -261,6 +263,12 @@ condicion = (
             set(vendedor_11_agosto) - set(vendedores_rango_11_27_agosto)
         )
         & (df_final["Fecha"] >= pd.Timestamp("2026-08-11"))
+        & df_final["TipoActivacion"].isin(tipos_activacion_11_agosto)
+    )
+    |
+    # Francisco: estos tipos de activación siempre son ventas externas
+    (
+        (df_final["Nombre Vendedor"] == vendedor_ventas_externas_por_tipo)
         & df_final["TipoActivacion"].isin(tipos_activacion_11_agosto)
     )
 )
