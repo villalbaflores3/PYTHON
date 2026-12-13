@@ -35,10 +35,25 @@ import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 
-import openpyxl
-import psycopg2
-from psycopg2 import sql
-from psycopg2.extras import execute_values
+try:
+    import openpyxl
+    import psycopg2
+    from psycopg2 import sql
+    from psycopg2.extras import execute_values
+except ImportError as exc:  # dependencias de terceros
+    raise SystemExit(
+        "Faltan dependencias de Python:\n"
+        f"  {exc}\n\n"
+        "Instalalas con:\n"
+        "    python -m pip install -r requirements_wish.txt\n"
+        "o directamente:\n"
+        "    python -m pip install psycopg2-binary openpyxl pandas"
+    ) from exc
+
+if sys.version_info < (3, 8):
+    raise SystemExit(
+        f"Se requiere Python 3.8 o superior (tienes {sys.version.split()[0]})."
+    )
 
 # ----------------------------------------------------------------------------
 # Localizacion dinamica de rutas (sirve en cualquier usuario / maquina)

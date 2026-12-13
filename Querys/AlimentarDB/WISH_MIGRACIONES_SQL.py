@@ -42,10 +42,26 @@ from datetime import date, datetime
 from datetime import time as dt_time
 from pathlib import Path
 
-import pandas as pd
-import psycopg2
-from psycopg2 import sql
-from psycopg2.extras import execute_values
+try:
+    import pandas as pd
+    import openpyxl
+    import psycopg2
+    from psycopg2 import sql
+    from psycopg2.extras import execute_values
+except ImportError as exc:  # dependencias de terceros
+    raise SystemExit(
+        "Faltan dependencias de Python:\n"
+        f"  {exc}\n\n"
+        "Instalalas con:\n"
+        "    python -m pip install -r requirements_wish.txt\n"
+        "o directamente:\n"
+        "    python -m pip install psycopg2-binary openpyxl pandas"
+    ) from exc
+
+if sys.version_info < (3, 8):
+    raise SystemExit(
+        f"Se requiere Python 3.8 o superior (tienes {sys.version.split()[0]})."
+    )
 
 # ----------------------------------------------------------------------------
 # Localizacion dinamica de rutas (sirve en cualquier usuario / maquina)
@@ -311,8 +327,6 @@ def cargar_diccionario(cur):
 
 def leer_xlsx(ruta: Path) -> pd.DataFrame:
     """Lee la hoja con numero de fila real (encabezado = 1)."""
-    import openpyxl
-
     wb = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
     try:
         ws = wb["Sheet1"] if "Sheet1" in wb.sheetnames else wb[wb.sheetnames[0]]
