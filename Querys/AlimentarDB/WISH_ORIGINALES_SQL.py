@@ -41,19 +41,98 @@ from psycopg2 import sql
 from psycopg2.extras import execute_values
 
 # ----------------------------------------------------------------------------
+# Localizacion dinamica de rutas (sirve en cualquier usuario / maquina)
+# ----------------------------------------------------------------------------
+
+CARPETA_NOMBRE = ("REPORTE", "WISH", "WISHPOS")
+
+
+def _carpetas_candidatas(partes):
+    """Carpetas <base>/<partes> que existan, empezando por el perfil actual."""
+    home = Path.home()
+    bases = [home]
+    try:
+        bases += [p for p in home.iterdir() if p.is_dir()]
+    except OSError:
+        pass
+
+    encontradas = []
+    for base in bases:
+        ruta = base.joinpath(*partes)
+        try:
+            if ruta.is_dir() and ruta not in encontradas:
+                encontradas.append(ruta)
+        except OSError:
+            continue
+    return encontradas
+
+
+def resolver_carpeta(partes, variable_env, requeridos=(), patron=None):
+    """Variable de entorno primero; si no, busqueda automatica en el perfil.
+
+    Si hay varias carpetas con el mismo nombre (p. ej. una copia vieja de
+    OneDrive y la biblioteca de SharePoint actual), se queda con la que
+    tenga los archivos mas recientes.
+    """
+    import os
+
+    valor = os.environ.get(variable_env)
+    if valor:
+        ruta = Path(valor)
+        if ruta.is_dir():
+            return ruta
+        raise FileNotFoundError(f"{variable_env}='{valor}' no es una carpeta valida.")
+
+    candidatas = _carpetas_candidatas(partes)
+    if not candidatas:
+        raise FileNotFoundError(
+            f"No se encontro la carpeta {'/'.join(partes)} dentro de {Path.home()}.\n"
+            f"Define la variable de entorno {variable_env} con la ruta correcta."
+        )
+
+    validas = [r for r in candidatas if all((r / a).exists() for a in requeridos)]
+    if not validas:
+        validas = candidatas
+    if len(validas) > 1:
+        def frescura(ruta):
+            archivos = list(ruta.glob(patron or "*"))
+            return max((a.stat().st_mtime for a in archivos), default=0)
+
+        return max(validas, key=frescura)
+    return validas[0]
+
+
+def resolver_env():
+    """Ubica access_sql.env sin depender del nombre del usuario de Windows."""
+    import os
+
+    valor = os.environ.get("WISH_ENV_FILE")
+    if valor:
+        return Path(valor)
+
+    candidatas = [
+        Path.home() / ".config" / "opencode" / "access_sql.env",
+        Path(os.environ.get("APPDATA") or Path.home()) / "opencode" / "access_sql.env",
+        Path.home() / "AppData" / "Roaming" / "opencode" / "access_sql.env",
+        Path(__file__).resolve().parent / "access_sql.env",
+    ]
+    for ruta in candidatas:
+        if ruta.exists():
+            return ruta
+    return candidatas[0]
+
+
+# ----------------------------------------------------------------------------
 # Configuracion
 # ----------------------------------------------------------------------------
 
-CARPETA = Path(
-    r"C:\Users\ANALISTA_CC\OneDrive - CELULAR EXPRESS SA DE CV\REPORTE\WISH\WISHPOS"
-)
+CARPETA = resolver_carpeta(CARPETA_NOMBRE, "WISH_WISHPOS_DIR", patron="*.xlsx")
+
 # Raiz usada para calcular la ruta relativa que se guarda en _archivo
 # (en la base los archivos ya estan como "WISHPOS\042026.xlsx").
 RAIZ_ARCHIVOS = CARPETA.parent
 
-ARCHIVO_ENV = Path(
-    r"C:\Users\ANALISTA_CC\.config\opencode\access_sql.env"
-)
+ARCHIVO_ENV = resolver_env()
 
 N_ARCHIVOS_DEFAULT = 2   # ultimos 2 trimestres
 LOTE = 500               # filas por sentencia (105 columnas x 500 < 65535 params)
