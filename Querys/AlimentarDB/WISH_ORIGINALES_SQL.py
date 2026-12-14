@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 Carga y actualiza la tabla wish.wish_original (PostgreSQL) desde los Excel
 de WISHPOS.
@@ -152,7 +152,7 @@ ARCHIVO_ENV = resolver_env()
 
 N_ARCHIVOS_DEFAULT = 2   # ultimos 2 trimestres
 LOTE = 500               # filas por sentencia (105 columnas x 500 < 65535 params)
-TIMEOUT_MS = 60_000      # timeout por consulta (spec)
+TIMEOUT_MS = 300_000       # timeout por consulta (milisegundos): 5 min, el servidor a veces responde lento
 
 TABLA = sql.SQL("wish.wish_original")
 COLUMNAS_META = ["_archivo", "_hoja", "_fila_origen", "_layout"]
@@ -505,6 +505,7 @@ def construir_registros(ruta: Path, mapa, orden):
         "desconocidos": desconocidos,
     }
     return columnas, registros, info, claves
+
 
 
 # ----------------------------------------------------------------------------

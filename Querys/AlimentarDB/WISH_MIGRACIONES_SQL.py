@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 Carga y actualiza wish.wish_migraciones (PostgreSQL) replicando en Python el
 proceso de Power Query "M" que hoy se hace a mano.
@@ -163,7 +163,7 @@ TABLA = sql.SQL("wish.wish_migraciones")
 COLUMNAS_META = ["_archivo", "_hoja", "_fila_origen", "_layout"]
 
 LOTE = 1000
-TIMEOUT_MS = 60_000
+TIMEOUT_MS = 300_000       # timeout por consulta (milisegundos): 5 min, el servidor a veces responde lento
 
 # Filtros del proceso M
 FECHA_MINIMA = pd.Timestamp("2025-12-01")

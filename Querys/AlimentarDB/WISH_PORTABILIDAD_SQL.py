@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 Carga y actualiza wish.wish_portabilidad (PostgreSQL) replicando el query
 de Power Query "Portabilidad" del libro MIGRACIONES.xlsx.
@@ -160,7 +160,7 @@ TABLA = sql.SQL("wish.wish_portabilidad")
 COLUMNAS_META = ["_archivo", "_hoja", "_fila_origen", "_layout"]
 
 LOTE = 1000
-TIMEOUT_MS = 60_000
+TIMEOUT_MS = 300_000       # timeout por consulta (milisegundos): 5 min, el servidor a veces responde lento
 
 MESES = {
     "enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6,
