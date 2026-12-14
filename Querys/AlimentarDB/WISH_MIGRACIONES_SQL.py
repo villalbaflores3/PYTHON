@@ -507,6 +507,56 @@ def construir_registros(df: pd.DataFrame, mapa, orden):
 # Upsert
 # ----------------------------------------------------------------------------
 
+def reasignar_filas(cur, columnas, registros):
+    """Define el _fila_origen definitivo respetando los folios ya cargados.
+
+    La tabla tiene el indice unico (_archivo, _fila_origen) y el Excel se
+    regenera a diario cambiando el orden de las filas. Por eso la llave real
+    es (archivo, folio_wish): si el folio ya existe se reutiliza su
+    _fila_origen (UPDATE en su lugar); si es nuevo se le asigna un numero
+    libre. Asi el upsert nunca duplica ni pisa registros de otro folio.
+
+    Devuelve (registros, folios_nuevos, filas_reutilizadas).
+    """
+    if not registros:
+        return registros, 0, 0
+
+    cur.execute("SELECT _archivo, folio_wish, _fila_origen FROM wish.wish_migraciones")
+    existentes = {}
+    usadas = {}
+    for archivo, folio, fila in cur.fetchall():
+        usadas.setdefault(archivo, set()).add(fila)
+        if folio is not None and (archivo, folio) not in existentes:
+            existentes[(archivo, folio)] = fila
+
+    indice_folio = columnas.index("folio_wish")
+
+    nuevos = reutilizadas = 0
+    resultado = []
+    for reg in registros:
+        archivo, fila_origen = reg[-4], reg[-2]
+        folio = reg[indice_folio]
+        clave = (archivo, folio)
+
+        if clave in existentes:
+            fila_final = existentes[clave]
+            reutilizadas += 1
+        else:
+            ocupadas = usadas.setdefault(archivo, set())
+            fila_final = fila_origen
+            if fila_final in ocupadas:
+                fila_final = (max(ocupadas) if ocupadas else 0) + 1
+                while fila_final in ocupadas:
+                    fila_final += 1
+            ocupadas.add(fila_final)
+            existentes[clave] = fila_final
+            nuevos += 1
+
+        resultado.append(reg[:-2] + (fila_final,) + reg[-1:])
+
+    return resultado, nuevos, reutilizadas
+
+
 def construir_sql(columnas):
     todas = list(columnas) + COLUMNAS_META
     insert_cols = sql.SQL(", ").join(sql.Identifier(c) for c in todas)
@@ -594,6 +644,14 @@ def main(argv=None):
         print(f"  columnas enviadas: {len(columnas)}")
         if desconocidos:
             print(f"  AVISO columnas sin mapeo: {desconocidos}")
+
+        # La llave real es (archivo, folio_wish): se conserva el _fila_origen
+        # de los folios ya cargados para no duplicar ni pisar registros.
+        registros, folios_nuevos, filas_reutilizadas = reasignar_filas(
+            cur, columnas, registros
+        )
+        print(f"  folios nuevos: {folios_nuevos:,} | "
+              f"filas reutilizadas: {filas_reutilizadas:,}")
 
         if args.dry_run:
             print("\nDRY-RUN: no se escribio nada.")
