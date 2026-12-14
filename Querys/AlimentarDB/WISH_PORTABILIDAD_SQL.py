@@ -474,30 +474,37 @@ def construir_registros(df: pd.DataFrame, mapa, orden):
 # ----------------------------------------------------------------------------
 
 def reasignar_filas(cur, columnas, registros):
-    """Define el _fila_origen definitivo respetando los folios ya cargados.
+    """Define el _fila_origen definitivo y congela la fecha de ingreso.
 
     La tabla tiene el indice unico (_archivo, _fila_origen) y los CSV se
     regeneran a diario cambiando el orden de las filas. Por eso la llave real
     es (archivo, folio_wish): si el folio ya existe se reutiliza su
     _fila_origen (UPDATE en su lugar); si es nuevo se le asigna un numero
-    libre. Asi el upsert nunca duplica ni pisa registros de otro folio.
+    libre.
+
+    Ademas, para los folios ya cargados se conserva la 'fecha' original
+    (la del dia en que se ingreso), de modo que la fecha no se recorra si el
+    origen la cambia despues.
 
     Devuelve (registros, folios_nuevos, filas_reutilizadas).
     """
     if not registros:
         return registros, 0, 0
 
-    cur.execute("SELECT _archivo, folio_wish, _fila_origen FROM wish.wish_portabilidad")
+    cur.execute(
+        "SELECT _archivo, folio_wish, _fila_origen, fecha FROM wish.wish_portabilidad"
+    )
     existentes = {}
     usadas = {}
-    for archivo, folio, fila in cur.fetchall():
+    for archivo, folio, fila, fecha in cur.fetchall():
         usadas.setdefault(archivo, set()).add(fila)
         if folio is not None and (archivo, folio) not in existentes:
-            existentes[(archivo, folio)] = fila
+            existentes[(archivo, folio)] = (fila, fecha)
 
     indice_folio = columnas.index("folio_wish")
+    indice_fecha = columnas.index("fecha")
 
-    nuevos = reutilizadas = 0
+    nuevos = reutilizadas = fechas_fijadas = 0
     resultado = []
     for reg in registros:
         archivo, fila_origen = reg[-4], reg[-2]
@@ -505,8 +512,13 @@ def reasignar_filas(cur, columnas, registros):
         clave = (archivo, folio)
 
         if clave in existentes:
-            fila_final = existentes[clave]
+            fila_final, fecha_original = existentes[clave]
             reutilizadas += 1
+            datos = list(reg)
+            if fecha_original is not None and datos[indice_fecha] != fecha_original:
+                datos[indice_fecha] = fecha_original
+                fechas_fijadas += 1
+            reg = tuple(datos)
         else:
             ocupadas = usadas.setdefault(archivo, set())
             fila_final = fila_origen
@@ -515,12 +527,12 @@ def reasignar_filas(cur, columnas, registros):
                 while fila_final in ocupadas:
                     fila_final += 1
             ocupadas.add(fila_final)
-            existentes[clave] = fila_final
+            existentes[clave] = (fila_final, reg[indice_fecha])
             nuevos += 1
 
         resultado.append(reg[:-2] + (fila_final,) + reg[-1:])
 
-    return resultado, nuevos, reutilizadas
+    return resultado, nuevos, reutilizadas, fechas_fijadas
 
 
 def construir_sql(columnas):
@@ -616,12 +628,13 @@ def main(argv=None):
             print(f"  AVISO columnas sin mapeo: {desconocidos}")
 
         # La llave real es (archivo, folio_wish): se conserva el _fila_origen
-        # de los folios ya cargados para no duplicar ni pisar registros.
-        registros, folios_nuevos, filas_reutilizadas = reasignar_filas(
+        # y la fecha de ingreso de los folios ya cargados.
+        registros, folios_nuevos, filas_reutilizadas, fechas_fijadas = reasignar_filas(
             cur, columnas, registros
         )
         print(f"  folios nuevos: {folios_nuevos:,} | "
-              f"filas reutilizadas: {filas_reutilizadas:,}")
+              f"filas reutilizadas: {filas_reutilizadas:,} | "
+              f"fechas conservadas: {fechas_fijadas:,}")
 
         if args.dry_run:
             print("\nDRY-RUN: no se escribio nada.")
