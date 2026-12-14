@@ -29,6 +29,7 @@ Reglas aplicadas (BOT_SPEC.md):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import sys
 import unicodedata
@@ -291,6 +292,20 @@ def _parse_monto(valor):
     return f"{numero:.2f}"
 
 
+# Identidad estable de una linea de venta. No depende del numero de fila,
+# asi que el upsert sigue funcionando aunque el Excel se reordene.
+CLAVE_CAMPOS = ("folio_wish", "articulo_codigo", "imei", "iccid", "numero_celular")
+
+
+def _clave_linea(componentes, ocurrencia):
+    base = "|".join(componentes)
+    return hashlib.md5(f"{base}#{ocurrencia}".encode("utf-8")).hexdigest()
+
+
+def _componentes(clave):
+    return tuple("" if v is None else str(v) for v in clave)
+
+
 def preparar_valor(columna, valor):
     """Aplica la regla de formato que corresponde a la columna."""
     if columna in COLUMNAS_FECHA:
@@ -457,6 +472,8 @@ def construir_registros(ruta: Path, mapa, orden):
     columnas = [c for c in orden if c in presentes]
 
     registros = []
+    claves = []
+    ocurrencias = {}
     for numero_fila, valores in filas:
         datos = {}
         for indice, columna in posiciones.items():
@@ -471,6 +488,13 @@ def construir_registros(ruta: Path, mapa, orden):
         )
         registros.append(tupla)
 
+        # Identidad de la linea: campos de negocio + ocurrencia (para las
+        # lineas repetidas legitimas del mismo folio).
+        comp = _componentes(tuple(datos.get(c) for c in CLAVE_CAMPOS))
+        oc = ocurrencias.get(comp, 0)
+        ocurrencias[comp] = oc + 1
+        claves.append(_clave_linea(comp, oc))
+
     info = {
         "archivo": ruta.name,
         "archivo_bd": archivo_bd,
@@ -480,19 +504,106 @@ def construir_registros(ruta: Path, mapa, orden):
         "columnas": len(columnas),
         "desconocidos": desconocidos,
     }
-    return columnas, registros, info
+    return columnas, registros, info, claves
+
+
+# ----------------------------------------------------------------------------
+# Llave estable (_clave) y reasignacion de _fila_origen
+# ----------------------------------------------------------------------------
+
+def existe_columna_clave(cur) -> bool:
+    """Indica si la tabla ya tiene la columna _clave (DDL del administrador)."""
+    cur.execute(
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_schema = 'wish' AND table_name = 'wish_original' "
+        "AND column_name = '_clave'"
+    )
+    return cur.fetchone() is not None
+
+
+def _claves_en_bd(cur, archivos, usa_clave):
+    """Mapa (archivo, clave) -> _fila_origen de las filas ya cargadas."""
+    if usa_clave:
+        cur.execute(
+            "SELECT _archivo, _clave, _fila_origen FROM wish.wish_original "
+            "WHERE _archivo = ANY(%s)",
+            (list(archivos),),
+        )
+        return {(a, k): f for a, k, f in cur.fetchall() if k}
+
+    # Sin la columna: se recalculan las claves desde los datos guardados.
+    cur.execute(
+        "SELECT _archivo, _fila_origen, folio_wish, articulo_codigo, imei, iccid, "
+        "numero_celular FROM wish.wish_original WHERE _archivo = ANY(%s) "
+        "ORDER BY _archivo, _fila_origen",
+        (list(archivos),),
+    )
+    mapa, contador = {}, {}
+    for archivo, fila, *valores in cur.fetchall():
+        comp = _componentes(valores)
+        oc = contador.get((archivo, comp), 0)
+        contador[(archivo, comp)] = oc + 1
+        mapa[(archivo, _clave_linea(comp, oc))] = fila
+    return mapa
+
+
+def reasignar_filas(cur, registros, claves, archivos, usa_clave):
+    """Mantiene el _fila_origen de las filas ya cargadas.
+
+    La llave real es la clave de la linea (folio + articulo + IMEI + ICCID +
+    celular + ocurrencia). Si ya existe se reutiliza su _fila_origen; si es
+    nueva se le asigna un numero libre. Devuelve (registros, nuevos, reutilizadas).
+    """
+    if not registros:
+        return registros, 0, 0
+
+    existentes = _claves_en_bd(cur, archivos, usa_clave)
+    usadas = {}
+    cur.execute(
+        "SELECT _archivo, _fila_origen FROM wish.wish_original WHERE _archivo = ANY(%s)",
+        (list(archivos),),
+    )
+    for archivo, fila in cur.fetchall():
+        usadas.setdefault(archivo, set()).add(fila)
+
+    nuevos = reutilizadas = 0
+    resultado = []
+    for reg, clave in zip(registros, claves):
+        archivo, fila_origen = reg[-4], reg[-2]
+        look = (archivo, clave)
+
+        if look in existentes:
+            fila_final = existentes[look]
+            reutilizadas += 1
+        else:
+            ocupadas = usadas.setdefault(archivo, set())
+            fila_final = fila_origen
+            if fila_final in ocupadas:
+                fila_final = (max(ocupadas) if ocupadas else 0) + 1
+                while fila_final in ocupadas:
+                    fila_final += 1
+            ocupadas.add(fila_final)
+            existentes[look] = fila_final
+            nuevos += 1
+
+        nuevo_reg = reg[:-2] + (fila_final,) + reg[-1:]
+        resultado.append(nuevo_reg + (clave,) if usa_clave else nuevo_reg)
+
+    return resultado, nuevos, reutilizadas
 
 
 # ----------------------------------------------------------------------------
 # Upsert
 # ----------------------------------------------------------------------------
 
-def construir_sql(columnas):
-    todas = list(columnas) + COLUMNAS_META
+def construir_sql(columnas, usa_clave=False):
+    meta = list(COLUMNAS_META) + (["_clave"] if usa_clave else [])
+    todas = list(columnas) + meta
 
     insert_cols = sql.SQL(", ").join(sql.Identifier(c) for c in todas)
     set_clause = sql.SQL(", ").join(
-        sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in columnas
+        sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c))
+        for c in list(columnas) + (["_clave"] if usa_clave else [])
     )
 
     return sql.SQL(
@@ -502,12 +613,13 @@ def construir_sql(columnas):
     ).format(tabla=TABLA, columnas=insert_cols, sets=set_clause)
 
 
-def upsert(cur, columnas, registros, etiqueta):
+def upsert(cur, columnas, registros, etiqueta, usa_clave=False):
     if not registros:
         return 0, 0
 
-    plantilla = "(" + ", ".join(["%s"] * (len(columnas) + len(COLUMNAS_META))) + ")"
-    consulta = construir_sql(columnas).as_string(cur)
+    meta = len(COLUMNAS_META) + (1 if usa_clave else 0)
+    plantilla = "(" + ", ".join(["%s"] * (len(columnas) + meta)) + ")"
+    consulta = construir_sql(columnas, usa_clave).as_string(cur)
 
     insertadas = actualizadas = 0
     total = len(registros)
@@ -584,15 +696,24 @@ def main(argv=None):
         print(f"Diccionario wish.wish_columnas: {len(orden)} columnas, "
               f"{len(mapa)} encabezados mapeados.\n")
 
+        usa_clave = existe_columna_clave(cur)
+        print(f"Llave estable _clave: {'SI (columna en la tabla)' if usa_clave else 'NO (se calcula en memoria)'}")
+        print()
+
         resumen = []
         for ruta in archivos:
             print(f"[{ruta.name}]")
-            columnas, registros, info = construir_registros(ruta, mapa, orden)
+            columnas, registros, info, claves = construir_registros(ruta, mapa, orden)
 
             print(f"  hoja={info['hoja']}  layout={info['layout']}  "
                   f"filas={info['filas']:,}  columnas={info['columnas']}")
             if info["desconocidos"]:
                 print(f"  AVISO encabezados sin mapeo: {info['desconocidos']}")
+
+            registros, nuevas, reutilizadas = reasignar_filas(
+                cur, registros, claves, [info["archivo_bd"]], usa_clave
+            )
+            print(f"  filas nuevas: {nuevas:,} | filas reutilizadas: {reutilizadas:,}")
 
             if args.dry_run:
                 insertadas = actualizadas = 0
@@ -600,7 +721,7 @@ def main(argv=None):
                 try:
                     with conn:
                         insertadas, actualizadas = upsert(
-                            cur, columnas, registros, ruta.name
+                            cur, columnas, registros, ruta.name, usa_clave
                         )
                 except Exception as exc:
                     conn.rollback()
