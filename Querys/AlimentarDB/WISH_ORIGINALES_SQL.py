@@ -522,40 +522,51 @@ def existe_columna_clave(cur) -> bool:
 
 
 def _claves_en_bd(cur, archivos, usa_clave):
-    """Mapa (archivo, clave) -> _fila_origen de las filas ya cargadas."""
+    """Mapa clave -> (_id, archivo, _fila_origen) de las filas ya cargadas.
+
+    Se consultan los archivos que se estan cargando para poder detectar
+    tambien los registros que se movieron de un trimestre a otro.
+    """
     if usa_clave:
         cur.execute(
-            "SELECT _archivo, _clave, _fila_origen FROM wish.wish_original "
-            "WHERE _archivo = ANY(%s)",
+            "SELECT _id, _archivo, _clave, _fila_origen FROM wish.wish_original "
+            "WHERE _archivo = ANY(%s) AND _clave IS NOT NULL",
             (list(archivos),),
         )
-        return {(a, k): f for a, k, f in cur.fetchall() if k}
+        return {
+            clave: (ident, archivo, fila)
+            for ident, archivo, clave, fila in cur.fetchall()
+        }
 
     # Sin la columna: se recalculan las claves desde los datos guardados.
     cur.execute(
-        "SELECT _archivo, _fila_origen, folio_wish, articulo_codigo, imei, iccid, "
+        "SELECT _id, _archivo, _fila_origen, folio_wish, articulo_codigo, imei, iccid, "
         "numero_celular FROM wish.wish_original WHERE _archivo = ANY(%s) "
         "ORDER BY _archivo, _fila_origen",
         (list(archivos),),
     )
     mapa, contador = {}, {}
-    for archivo, fila, *valores in cur.fetchall():
+    for ident, archivo, fila, *valores in cur.fetchall():
         comp = _componentes(valores)
         oc = contador.get((archivo, comp), 0)
         contador[(archivo, comp)] = oc + 1
-        mapa[(archivo, _clave_linea(comp, oc))] = fila
+        mapa[_clave_linea(comp, oc)] = (ident, archivo, fila)
     return mapa
 
 
 def reasignar_filas(cur, registros, claves, archivos, usa_clave):
-    """Mantiene el _fila_origen de las filas ya cargadas.
+    """Mantiene el _fila_origen de las lineas ya cargadas.
 
     La llave real es la clave de la linea (folio + articulo + IMEI + ICCID +
-    celular + ocurrencia). Si ya existe se reutiliza su _fila_origen; si es
-    nueva se le asigna un numero libre. Devuelve (registros, nuevos, reutilizadas).
+    celular + ocurrencia). Si ya existe se reutiliza su _fila_origen; si
+    cambio de archivo (porque la fecha paso de un trimestre a otro) la fila
+    se mueve; si es nueva se le asigna un numero libre.
+
+    Devuelve (registros, nuevos, reutilizadas, movidas, movimientos), donde
+    movimientos es una lista de (id, archivo, fila) a aplicar antes del upsert.
     """
     if not registros:
-        return registros, 0, 0
+        return registros, 0, 0, 0, []
 
     existentes = _claves_en_bd(cur, archivos, usa_clave)
     usadas = {}
@@ -566,15 +577,30 @@ def reasignar_filas(cur, registros, claves, archivos, usa_clave):
     for archivo, fila in cur.fetchall():
         usadas.setdefault(archivo, set()).add(fila)
 
-    nuevos = reutilizadas = 0
+    nuevos = reutilizadas = movidas = 0
+    movimientos = []
     resultado = []
     for reg, clave in zip(registros, claves):
         archivo, fila_origen = reg[-4], reg[-2]
-        look = (archivo, clave)
 
-        if look in existentes:
-            fila_final = existentes[look]
-            reutilizadas += 1
+        if clave in existentes:
+            ident, archivo_prev, fila_prev = existentes[clave]
+            if archivo_prev == archivo:
+                fila_final = fila_prev
+                reutilizadas += 1
+            else:
+                # El registro cambio de trimestre: se mueve de archivo.
+                ocupadas = usadas.setdefault(archivo, set())
+                fila_final = fila_origen
+                if fila_final in ocupadas:
+                    fila_final = (max(ocupadas) if ocupadas else 0) + 1
+                    while fila_final in ocupadas:
+                        fila_final += 1
+                ocupadas.add(fila_final)
+                usadas.setdefault(archivo_prev, set()).discard(fila_prev)
+                movimientos.append((ident, archivo, fila_final))
+                existentes[clave] = (ident, archivo, fila_final)
+                movidas += 1
         else:
             ocupadas = usadas.setdefault(archivo, set())
             fila_final = fila_origen
@@ -583,13 +609,13 @@ def reasignar_filas(cur, registros, claves, archivos, usa_clave):
                 while fila_final in ocupadas:
                     fila_final += 1
             ocupadas.add(fila_final)
-            existentes[look] = fila_final
+            existentes[clave] = (None, archivo, fila_final)
             nuevos += 1
 
         nuevo_reg = reg[:-2] + (fila_final,) + reg[-1:]
         resultado.append(nuevo_reg + (clave,) if usa_clave else nuevo_reg)
 
-    return resultado, nuevos, reutilizadas
+    return resultado, nuevos, reutilizadas, movidas, movimientos
 
 
 # ----------------------------------------------------------------------------
@@ -698,6 +724,10 @@ def main(argv=None):
 
         usa_clave = existe_columna_clave(cur)
         print(f"Llave estable _clave: {'SI (columna en la tabla)' if usa_clave else 'NO (se calcula en memoria)'}")
+
+        # Todos los archivos de esta corrida: asi se detectan los registros
+        # que se movieron de un trimestre a otro.
+        archivos_bd = [ruta_archivo_bd(r) for r in archivos]
         print()
 
         resumen = []
@@ -710,16 +740,27 @@ def main(argv=None):
             if info["desconocidos"]:
                 print(f"  AVISO encabezados sin mapeo: {info['desconocidos']}")
 
-            registros, nuevas, reutilizadas = reasignar_filas(
-                cur, registros, claves, [info["archivo_bd"]], usa_clave
+            registros, nuevas, reutilizadas, movidas, movimientos = reasignar_filas(
+                cur, registros, claves, archivos_bd, usa_clave
             )
-            print(f"  filas nuevas: {nuevas:,} | filas reutilizadas: {reutilizadas:,}")
+            print(f"  filas nuevas: {nuevas:,} | filas reutilizadas: {reutilizadas:,} | "
+                  f"cambiaron de archivo: {movidas:,}")
 
             if args.dry_run:
                 insertadas = actualizadas = 0
             else:
                 try:
                     with conn:
+                        if movimientos:
+                            execute_values(
+                                cur,
+                                "UPDATE wish.wish_original AS o "
+                                "SET _archivo = v.a, _fila_origen = v.f "
+                                "FROM (VALUES %s) AS v(a, f, i) WHERE o._id = v.i",
+                                movimientos,
+                                template="(%s,%s,%s)",
+                            )
+                            print(f"  movidas de archivo: {len(movimientos):,}")
                         insertadas, actualizadas = upsert(
                             cur, columnas, registros, ruta.name, usa_clave
                         )
