@@ -464,7 +464,12 @@ def _sanear_xlsx(ruta: Path) -> Path:
 def _leer_hoja_de(ruta: Path):
     wb = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
     try:
-        hoja = "Lista" if "Lista" in wb.sheetnames else wb.sheetnames[0]
+        if "Lista" in wb.sheetnames:
+            hoja = "Lista"
+        elif "Sheet1" in wb.sheetnames:
+            hoja = "Sheet1"
+        else:
+            hoja = wb.sheetnames[0]
         ws = wb[hoja]
 
         iterador = ws.iter_rows(values_only=True)
@@ -829,9 +834,9 @@ def main(argv=None):
                                 cur,
                                 "UPDATE wish.wish_original AS o "
                                 "SET _archivo = v.a, _fila_origen = v.f "
-                                "FROM (VALUES %s) AS v(a, f, i) WHERE o._id = v.i",
+                                "FROM (VALUES %s) AS v(i, a, f) WHERE o._id = v.i",
                                 movimientos,
-                                template="(%s,%s,%s)",
+                                template="(%s::bigint, %s::text, %s::integer)",
                             )
                             print(f"  movidas de archivo: {len(movimientos):,}")
                         insertadas, actualizadas = upsert(
