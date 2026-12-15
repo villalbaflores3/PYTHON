@@ -408,8 +408,60 @@ def elegir_archivos(carpeta: Path, nombres=None, cuantos=N_ARCHIVOS_DEFAULT):
     return [ruta for _, ruta in disponibles[-cuantos:]]
 
 
-def leer_hoja(ruta: Path):
-    """Devuelve (nombre_hoja, encabezados, filas) con el numero real de fila."""
+def archivos_por_anio(anios):
+    """Todos los Excel historicos de esos anios.
+
+    Busca en REPORTE\\WISH (2025), REPORTE\\WISH\\Pasados (2024) y
+    REPORTE\\WISH\\WISHPOS (2026), de modo que _archivo quede igual que en la
+    base ('012025.xlsx', 'Pasados\\012024.xlsx', 'WISHPOS\\042026.xlsx').
+    """
+    raiz = CARPETA.parent
+    rutas = []
+    for carpeta in (raiz, raiz / "Pasados", CARPETA):
+        if not carpeta.is_dir():
+            continue
+        for ruta in carpeta.glob("*.xlsx"):
+            if ruta.name.startswith("~$"):
+                continue
+            m = re.search(r"(\d{4})$", ruta.stem)
+            if m and int(m.group(1)) in anios:
+                rutas.append(ruta)
+    return sorted(rutas, key=lambda r: r.name.lower())
+
+
+def _sanear_xlsx(ruta: Path) -> Path:
+    """Copia temporal del xlsx reemplazando referencias XML invalidas.
+
+    Algunos archivos de 2025 traen caracteres de control (p. ej. &#x1F;) en
+    sharedStrings y openpyxl no los puede leer. Se reemplazan por un espacio
+    en la copia temporal; el archivo original no se toca.
+    """
+    import re as _re
+    import tempfile
+    import zipfile
+
+    invalido = _re.compile(rb"&#(?:x([0-9A-Fa-f]+)|(\d+));")
+
+    def limpiar(data):
+        def reemplazar(m):
+            cp = int(m.group(1), 16) if m.group(1) else int(m.group(2))
+            if cp < 0x20 and cp not in (0x09, 0x0A, 0x0D):
+                return b" "
+            return m.group(0)
+
+        return invalido.sub(reemplazar, data)
+
+    destino = Path(tempfile.gettempdir()) / f"wish_sane_{ruta.stem}.xlsx"
+    with zipfile.ZipFile(ruta) as zin, zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename.startswith("xl/") and item.filename.endswith(".xml"):
+                data = limpiar(data)
+            zout.writestr(item, data)
+    return destino
+
+
+def _leer_hoja_de(ruta: Path):
     wb = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
     try:
         hoja = "Lista" if "Lista" in wb.sheetnames else wb.sheetnames[0]
@@ -433,6 +485,17 @@ def leer_hoja(ruta: Path):
         return hoja, encabezados, filas
     finally:
         wb.close()
+
+
+def leer_hoja(ruta: Path):
+    """Devuelve (nombre_hoja, encabezados, filas) con el numero real de fila."""
+    try:
+        return _leer_hoja_de(ruta)
+    except Exception as exc:
+        if "invalid character" not in str(exc).lower():
+            raise
+        print(f"  AVISO: {ruta.name} trae caracteres XML invalidos; se lee una copia saneada.")
+        return _leer_hoja_de(_sanear_xlsx(ruta))
 
 
 def detectar_layout(encabezados) -> str:
@@ -695,6 +758,10 @@ def main(argv=None):
         help=f"Cuantos archivos recientes cargar (default {N_ARCHIVOS_DEFAULT}).",
     )
     parser.add_argument(
+        "--anios", nargs="+", type=int, metavar="ANIO",
+        help="Todos los Excel historicos de esos anios (p. ej. --anios 2025 2026).",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true",
         help="Lee y valida, pero no escribe en la base.",
     )
@@ -704,8 +771,13 @@ def main(argv=None):
     print("CARGA WISHPOS -> wish.wish_original")
     print("=" * 78)
 
-    cuantos = 0 if args.todos else args.ultimos
-    archivos = elegir_archivos(CARPETA, args.archivos, cuantos)
+    if args.anios:
+        archivos = archivos_por_anio(set(args.anios))
+        if not archivos:
+            raise FileNotFoundError(f"No hay archivos Excel para los anios {args.anios}")
+    else:
+        cuantos = 0 if args.todos else args.ultimos
+        archivos = elegir_archivos(CARPETA, args.archivos, cuantos)
 
     print(f"Carpeta : {CARPETA}")
     print(f"Archivos ({len(archivos)}):")
