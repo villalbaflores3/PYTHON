@@ -1,13 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-Ejecuta en orden las tres cargas diarias de WISH:
+Ejecuta en orden las tres cargas diarias de WISH y guarda un log:
 
     1. WISH_ORIGINALES_SQL.py   -> wish.wish_original
     2. WISH_MIGRACIONES_SQL.py  -> wish.wish_migraciones
+       (incluye data_wishpos_recuperacion.csv = recuperados)
     3. WISH_PORTABILIDAD_SQL.py -> wish.wish_portabilidad
 
 Cada script corre en su propio proceso (uno no contamina al otro) y, si uno
-falla, los demas siguen; al final se imprime el resumen.
+falla, los demas siguen; al final se imprime y guarda el resumen.
+
+Log: wish_carga_diaria.log (en la misma carpeta, se va acumulando).
 
 Uso:
     python WISH_CARGA_DIARIA.py              # carga real de las 3
@@ -23,9 +26,11 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
+LOG = BASE / "wish_carga_diaria.log"
 
 SCRIPTS = [
     ("original", "Original (WISHPOS)", "WISH_ORIGINALES_SQL.py"),
@@ -58,17 +63,23 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
 
-    seleccionados = [
-        s for s in SCRIPTS if not args.solo or s[0] in args.solo
-    ]
+    log_file = open(LOG, "a", encoding="utf-8")
 
-    print("=" * 78)
-    print("CARGA DIARIA WISH" + ("  [DRY-RUN]" if args.dry_run else ""))
-    print("=" * 78)
-    print("Scripts a ejecutar:")
+    def log(texto=""):
+        print(texto, flush=True)
+        log_file.write(texto + "\n")
+        log_file.flush()
+
+    seleccionados = [s for s in SCRIPTS if not args.solo or s[0] in args.solo]
+
+    log("=" * 78)
+    log(f"CARGA DIARIA WISH  {datetime.now():%Y-%m-%d %H:%M:%S}"
+        + ("  [DRY-RUN]" if args.dry_run else ""))
+    log("=" * 78)
+    log("Scripts a ejecutar:")
     for clave, nombre, archivo in seleccionados:
-        print(f"  - {nombre:<22} {archivo}")
-    print()
+        log(f"  - {nombre:<22} {archivo}")
+    log()
 
     entorno = dict(os.environ)
     entorno["PYTHONIOENCODING"] = "utf-8"
@@ -78,7 +89,7 @@ def main(argv=None):
     for clave, nombre, archivo in seleccionados:
         ruta = BASE / archivo
         if not ruta.exists():
-            print(f"[{nombre}] ERROR: no existe {ruta}")
+            log(f"[{nombre}] ERROR: no existe {ruta}")
             resumen.append((nombre, "ERROR", 0.0, "archivo no encontrado"))
             if args.detener:
                 break
@@ -88,34 +99,48 @@ def main(argv=None):
         if args.dry_run:
             comando.append("--dry-run")
 
-        print("\n" + "=" * 78)
-        print(f">>> {nombre}  ({archivo})")
-        print("=" * 78, flush=True)
+        log("\n" + "=" * 78)
+        log(f">>> {nombre}  ({archivo})")
+        log("=" * 78)
 
         inicio = time.time()
         try:
-            resultado = subprocess.run(comando, cwd=str(BASE), env=entorno)
+            proceso = subprocess.Popen(
+                comando,
+                cwd=str(BASE),
+                env=entorno,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            for linea in proceso.stdout:
+                log(linea.rstrip("\n"))
+            codigo = proceso.wait()
             duracion = time.time() - inicio
-            estado = "OK" if resultado.returncode == 0 else "ERROR"
-            detalle = "" if resultado.returncode == 0 else f"codigo {resultado.returncode}"
+            estado = "OK" if codigo == 0 else "ERROR"
+            detalle = "" if codigo == 0 else f"codigo {codigo}"
         except Exception as exc:
             duracion = time.time() - inicio
             estado, detalle = "ERROR", str(exc)
 
         resumen.append((nombre, estado, duracion, detalle))
-        print(f"\n<<< {nombre}: {estado}  ({duracion:.1f} s)")
+        log(f"\n<<< {nombre}: {estado}  ({duracion:.1f} s)")
 
         if estado == "ERROR" and args.detener:
-            print("  --detener: se corta la ejecucion.")
+            log("  --detener: se corta la ejecucion.")
             break
 
-    print("\n" + "=" * 78)
-    print("RESUMEN")
-    print("=" * 78)
-    print(f"{'Carga':<24}{'Estado':<10}{'Tiempo':>10}  Detalle")
+    log("\n" + "=" * 78)
+    log("RESUMEN")
+    log("=" * 78)
+    log(f"{'Carga':<24}{'Estado':<10}{'Tiempo':>10}  Detalle")
     for nombre, estado, duracion, detalle in resumen:
-        print(f"{nombre:<24}{estado:<10}{duracion:>8.1f}s  {detalle}")
+        log(f"{nombre:<24}{estado:<10}{duracion:>8.1f}s  {detalle}")
+    log(f"\nFin: {datetime.now():%Y-%m-%d %H:%M:%S}\n")
 
+    log_file.close()
     return 0 if all(r[1] == "OK" for r in resumen) else 1
 
 
