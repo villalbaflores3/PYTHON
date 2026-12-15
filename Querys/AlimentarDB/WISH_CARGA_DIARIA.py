@@ -6,6 +6,7 @@ Ejecuta en orden las tres cargas diarias de WISH y guarda un log:
     2. WISH_MIGRACIONES_SQL.py  -> wish.wish_migraciones
        (incluye data_wishpos_recuperacion.csv = recuperados)
     3. WISH_PORTABILIDAD_SQL.py -> wish.wish_portabilidad
+    4. WISH_LEADS_GHL_SQL.py    -> wish.glh_leads (solo los dias que faltan)
 
 Cada script corre en su propio proceso (uno no contamina al otro) y, si uno
 falla, los demas siguen; al final se imprime y guarda el resumen.
@@ -36,6 +37,7 @@ SCRIPTS = [
     ("original", "Original (WISHPOS)", "WISH_ORIGINALES_SQL.py"),
     ("migraciones", "Migraciones", "WISH_MIGRACIONES_SQL.py"),
     ("portabilidad", "Portabilidad", "WISH_PORTABILIDAD_SQL.py"),
+    ("leads", "Leads GHL", "WISH_LEADS_GHL_SQL.py"),
 ]
 
 
