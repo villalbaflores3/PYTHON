@@ -1,5 +1,6 @@
 import pandas as pd
 import os
+import re
 import glob
 import shutil
 from decimal import Decimal
@@ -272,6 +273,113 @@ if _faltantes_cc2:
 df_vendedores = df_vendedores[["Area","Login","Nomina","WISH","UBICADO"]]
 
 
+# -----------------------------
+# VINCULACION BOT IA ALAN R9 -> VENDEDOR REAL
+# -----------------------------
+# El bot "IA ALAN R9" registra sus folios en el Google Sheet
+# "INGRESOS WISH" (hoja "Hoja 1") junto con el No. empleado.
+# Se cruza FolioWish (sin el prefijo OC) -> No. empleado -> Nomina de
+# Call Center CC2 (hoja EJECUTIVOS) -> columna WISH (nombre del vendedor).
+# Si el folio o el empleado no existen, la fila se deja tal cual con Alan.
+
+SHEET_INGRESOS_WISH_ID = "1cl4kwDUpxCjLPuP_-e7nJbLR_3VnsP4OUJTvzvXFzw4"
+HOJA_INGRESOS_WISH = "Hoja 1"
+VENDEDOR_BOT_ALAN = "IA ALAN R9"
+
+
+def _normalizar_folio(valor):
+    if pd.isna(valor):
+        return ""
+    texto = str(valor).strip().replace("'", "")
+    if not texto:
+        return ""
+    digitos = re.sub(r"\D", "", texto)
+    return str(int(digitos)) if digitos else ""
+
+
+def _normalizar_empleado(valor):
+    if pd.isna(valor):
+        return ""
+    texto = str(valor).strip().replace("'", "")
+    if texto.endswith(".0"):
+        texto = texto[:-2]
+    digitos = re.sub(r"\D", "", texto)
+    return str(int(digitos)) if digitos else ""
+
+
+def cargar_mapa_folio_empleado_ingresos_wish():
+    try:
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
+    except ImportError as exc:
+        print(f"AVISO: no se pudo cargar la hoja INGRESOS WISH (dependencias): {exc}")
+        return {}
+
+    if not os.path.exists(DRIVE_CREDENTIALS):
+        print(f"AVISO: no se encontro credentials.json para leer INGRESOS WISH: {DRIVE_CREDENTIALS}")
+        return {}
+
+    try:
+        credenciales = service_account.Credentials.from_service_account_file(
+            DRIVE_CREDENTIALS,
+            scopes=[
+                "https://www.googleapis.com/auth/spreadsheets.readonly",
+                "https://www.googleapis.com/auth/drive.readonly",
+            ],
+        )
+        servicio = build("sheets", "v4", credentials=credenciales, cache_discovery=False)
+        respuesta = servicio.spreadsheets().values().get(
+            spreadsheetId=SHEET_INGRESOS_WISH_ID,
+            range=f"'{HOJA_INGRESOS_WISH}'!A2:D",
+        ).execute()
+    except Exception as exc:
+        print(f"AVISO: no se pudo leer la hoja INGRESOS WISH: {exc}")
+        return {}
+
+    mapa = {}
+    for fila in respuesta.get("values", []):
+        if len(fila) < 4:
+            continue
+        folio = _normalizar_folio(fila[3])
+        empleado = _normalizar_empleado(fila[2])
+        if folio and empleado:
+            mapa[folio] = empleado
+    return mapa
+
+
+mapa_folio_empleado_alan = cargar_mapa_folio_empleado_ingresos_wish()
+
+mapa_nomina_wish = {}
+for _, fila_vendedor in df_vendedores.iterrows():
+    nomina = _normalizar_empleado(fila_vendedor["Nomina"])
+    wish = str(fila_vendedor["WISH"]).strip() if pd.notna(fila_vendedor["WISH"]) else ""
+    if nomina and wish:
+        mapa_nomina_wish[nomina] = wish
+
+mascara_bot_alan = (
+    df_maestro["Nombre Vendedor"].astype(str).str.strip().str.upper() == VENDEDOR_BOT_ALAN
+)
+alan_folios_hoja = 0
+alan_vinculados = 0
+for idx in df_maestro.index[mascara_bot_alan]:
+    folio_norm = _normalizar_folio(df_maestro.at[idx, "FolioWish"])
+    empleado = mapa_folio_empleado_alan.get(folio_norm)
+    vendedor_real = mapa_nomina_wish.get(empleado) if empleado else None
+    if vendedor_real:
+        df_maestro.at[idx, "Nombre Vendedor"] = vendedor_real
+        df_maestro.at[idx, "CC Visita Asesor"] = VENDEDOR_BOT_ALAN
+        alan_vinculados += 1
+    if empleado:
+        alan_folios_hoja += 1
+
+print(
+    f"Vinculacion IA ALAN R9: filas de Alan={int(mascara_bot_alan.sum()):,}, "
+    f"con folio en INGRESOS WISH={alan_folios_hoja:,}, "
+    f"vinculadas a vendedor real={alan_vinculados:,} "
+    f"(las no encontradas se conservan como IA ALAN R9)"
+)
+
+
    
 vendedores_Migracion = (
     df_vendedores[df_vendedores["UBICADO"].astype(str).str.upper().str.strip() == "TECO"]["WISH"]
@@ -320,6 +428,11 @@ df_finalCompartida["Nombre Vendedor"] = df_finalCompartida["CC Visita Asesor"]
 
 df_finalCompartida = df_finalCompartida[
     df_finalCompartida["Nombre Vendedor"].fillna("").str.strip() != ""
+]
+# El bot IA ALAN R9 no es asesor real: evita duplicar como venta compartida
+df_finalCompartida = df_finalCompartida[
+    df_finalCompartida["CC Visita Asesor"].astype(str).str.strip().str.upper()
+    != VENDEDOR_BOT_ALAN
 ]
 
 df_finalCompartida.to_csv(str(ONEDRIVE / "REPORTE" / "VentasCompartidas.csv"), index=False, encoding="utf-8", quoting=1)
@@ -437,6 +550,7 @@ vendedores_recuperacion_7_octubre = [
 
 vendedores_recuperacion_sin_restricciones = [
     "STARTUP EXPERIEN CECENTER",
+    "IA ALAN R9"
 ]
 
 tipos_activacion_recuperacion = [
@@ -449,6 +563,9 @@ nombre_vendedor_normalizado = (
     df_final["Nombre Vendedor"].str.replace(r"\s+", " ", regex=True).str.strip()
 )
 tipo_activacion_normalizado = df_final["TipoActivacion"].astype(str).str.strip()
+asesor_visita_normalizado = (
+    df_final["CC Visita Asesor"].astype(str).str.replace(r"\s+", " ", regex=True).str.strip().str.upper()
+)
 
 condicion_recuperacion = ((
     (
@@ -462,7 +579,9 @@ condicion_recuperacion = ((
     )
 ) & (
     tipo_activacion_normalizado.isin(tipos_activacion_recuperacion)
-)) | nombre_vendedor_normalizado.isin(vendedores_recuperacion_sin_restricciones)
+)) | nombre_vendedor_normalizado.isin(vendedores_recuperacion_sin_restricciones) | (
+    asesor_visita_normalizado == VENDEDOR_BOT_ALAN
+)
 
 
 
@@ -815,8 +934,8 @@ dfPortabilidad["Fecha"] = pd.to_datetime(dfPortabilidad["Fecha"], errors="coerce
 if "ID" not in dfPortabilidad.columns:
     dfPortabilidad["ID"] = None
 
-# Nueva columna Tipo Origen: INTERNO solo si el vendedor es exactamente "IA VALENTIN R9",
-# de lo contrario EXTERNO.
+# Nueva columna Tipo Origen: INTERNO solo si el vendedor es exactamente
+# "IA VALENTIN R9" (portabilidades), de lo contrario EXTERNO.
 VENDEDOR_INTERNO = "IA VALENTIN R9"
 
 
@@ -897,14 +1016,20 @@ print("Histórico actualizado correctamente")
 
 
 # -----------------------------
-# PROCESAMIENTO REPORTE CAMBIATE CELEX (IA VALENTIN R9)
+# PROCESAMIENTO REPORTE CAMBIATE CELEX (IA ALAN R9)
 # -----------------------------
 
-# Filtrar únicamente por Nombre Vendedor = 'IA VALENTIN R9' (sin otros filtros)
+# Filtrar filas de 'IA ALAN R9' (por Nombre Vendedor o por CC Visita Asesor)
+VENDEDOR_CAMBIATE = "IA ALAN R9"
 dfCambiate["Nombre Vendedor"] = dfCambiate["Nombre Vendedor"].astype(str).str.strip()
+asesor_cambiate = (
+    dfCambiate["CC Visita Asesor"].astype(str).str.replace(r"\s+", " ", regex=True).str.strip().str.upper()
+)
 dfCambiate = dfCambiate[
-    dfCambiate["Nombre Vendedor"].str.upper() == "IA VALENTIN R9"
+    (dfCambiate["Nombre Vendedor"].str.upper() == VENDEDOR_CAMBIATE)
+    | (asesor_cambiate == VENDEDOR_BOT_ALAN)
 ].copy()
+dfCambiate["_Asesor_Bot_Alan"] = asesor_cambiate == VENDEDOR_BOT_ALAN
 
 dfCambiate["clave"] = dfCambiate["NumeroCelular"].apply(
     lambda x: str(x)[:5] if pd.notna(x) else ""
@@ -958,10 +1083,24 @@ dfCambiate["Fecha"] = pd.to_datetime(dfCambiate["Fecha"], errors="coerce")
 if "ID" not in dfCambiate.columns:
     dfCambiate["ID"] = None
 
-# Nueva columna Tipo Origen: INTERNO solo si el vendedor es exactamente "IA VALENTIN R9"
+# Nueva columna Tipo Origen: INTERNO si viene de 'IA ALAN R9' (en
+# Nombre_Vendedor o en CC_Visita_Asesor)
+def clasificar_tipo_origen_cambiate(vendedor, asesor):
+    if (
+        str(vendedor).strip().upper() == VENDEDOR_CAMBIATE
+        or str(asesor).strip().upper() == VENDEDOR_BOT_ALAN
+    ):
+        return "INTERNO"
+    return "EXTERNO"
+
+
 if "Tipo Origen" not in dfCambiate.columns:
-    dfCambiate["Tipo Origen"] = dfCambiate["Nombre_Vendedor"].apply(
-        clasificar_tipo_origen
+    dfCambiate["Tipo Origen"] = dfCambiate.apply(
+        lambda fila: clasificar_tipo_origen_cambiate(
+            fila["Nombre_Vendedor"],
+            VENDEDOR_BOT_ALAN if fila.get("_Asesor_Bot_Alan") else "",
+        ),
+        axis=1,
     )
 
 dfCambiate = dfCambiate[columnas_finales]
@@ -1063,6 +1202,8 @@ if "Fecha_Activacion" in df_data_wishpos_recuperacion.columns:
         (hoy - df_data_wishpos_recuperacion["Fecha_Activacion"]).dt.days,
         0,
     )
+
+
 
 columnas_ventas_con_vendedor = list(df_encontrados.columns)
 for columna in columnas_ventas_con_vendedor:
